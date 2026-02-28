@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -6,30 +6,96 @@ import {
   StyleSheet,
   ScrollView,
   SafeAreaView,
+  Alert,
 } from 'react-native';
 import { StackNavigationProp } from '@react-navigation/stack';
-import { questions, Question } from '../data/questions';
+import { useQuiz } from '../context/QuizContext';
 
 type RootStackParamList = {
-  Home: undefined;
-  Quiz: undefined;
   Results: { score: number; total: number };
 };
 
-type QuizScreenProps = {
-  navigation: StackNavigationProp<RootStackParamList, 'Quiz'>;
+type PreviewQuizScreenProps = {
+  navigation: StackNavigationProp<RootStackParamList, 'Results'>;
 };
 
 interface SelectedAnswers {
   [key: number]: string | string[];
 }
 
-const QuizScreen: React.FC<QuizScreenProps> = ({ navigation }) => {
+const PreviewQuizScreen: React.FC<PreviewQuizScreenProps> = ({ navigation }) => {
+  const { questions, timerMinutes } = useQuiz();
   const [currentIndex, setCurrentIndex] = useState<number>(0);
   const [selectedAnswers, setSelectedAnswers] = useState<SelectedAnswers>({});
   const [score, setScore] = useState<number>(0);
+  const [timeLeft, setTimeLeft] = useState<number>(timerMinutes * 60);
+  const [isTimerActive, setIsTimerActive] = useState<boolean>(true);
 
-  const currentQuestion: Question = questions[currentIndex];
+  useEffect(() => {
+    setTimeLeft(timerMinutes * 60);
+  }, [timerMinutes]);
+
+  useEffect(() => {
+    if (!isTimerActive || timeLeft <= 0) return;
+
+    const timer = setInterval(() => {
+      setTimeLeft(prev => {
+        if (prev <= 1) {
+          clearInterval(timer);
+          handleTimeUp();
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    return () => clearInterval(timer);
+  }, [timeLeft, isTimerActive]);
+
+  const handleTimeUp = () => {
+    setIsTimerActive(false);
+    Alert.alert(
+      "Time's Up!",
+      "Your quiz has been automatically submitted.",
+      [{ text: "OK", onPress: () => calculateFinalScore() }]
+    );
+  };
+
+  const calculateFinalScore = () => {
+    let finalScore = 0;
+    questions.forEach(q => {
+      const answer = selectedAnswers[q.id];
+      if (Array.isArray(q.answer)) {
+        if (JSON.stringify(answer) === JSON.stringify(q.answer)) {
+          finalScore++;
+        }
+      } else {
+        if (answer === q.answer) {
+          finalScore++;
+        }
+      }
+    });
+    navigation.navigate('Results', { score: finalScore, total: questions.length });
+  };
+
+  const formatTime = (seconds: number): string => {
+    const mins = Math.floor(seconds / 60);
+    const secs = seconds % 60;
+    return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
+  };
+
+  if (!questions.length) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.centerContent}>
+          <Text style={styles.noQuestions}>No questions available</Text>
+          <Text>Go to Quiz Settings to add questions</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  const currentQuestion = questions[currentIndex];
 
   const handleAnswerSelect = (choiceKey: string) => {
     setSelectedAnswers({
@@ -39,25 +105,10 @@ const QuizScreen: React.FC<QuizScreenProps> = ({ navigation }) => {
   };
 
   const handleNext = () => {
-    const currentAnswer = selectedAnswers[currentQuestion.id];
-    let isCorrect = false;
-
-    if (Array.isArray(currentQuestion.answer)) {
-      isCorrect = JSON.stringify(currentAnswer) === JSON.stringify(currentQuestion.answer);
-    } else {
-      isCorrect = currentAnswer === currentQuestion.answer;
-    }
-
-    const newScore = isCorrect ? score + 1 : score;
-    setScore(newScore);
-
     if (currentIndex < questions.length - 1) {
       setCurrentIndex(currentIndex + 1);
     } else {
-      navigation.navigate('Results', { 
-        score: newScore,
-        total: questions.length 
-      });
+      calculateFinalScore();
     }
   };
 
@@ -67,7 +118,7 @@ const QuizScreen: React.FC<QuizScreenProps> = ({ navigation }) => {
     }
   };
 
-  const isAnswered = selectedAnswers[currentQuestion.id] !== undefined;
+  const isAnswered = selectedAnswers[currentQuestion?.id] !== undefined;
 
   return (
     <SafeAreaView style={styles.container}>
@@ -75,7 +126,11 @@ const QuizScreen: React.FC<QuizScreenProps> = ({ navigation }) => {
         <Text style={styles.questionCount}>
           Question {currentIndex + 1}/{questions.length}
         </Text>
-        <Text style={styles.score}>Score: {score}</Text>
+        <View style={styles.timerContainer}>
+          <Text style={[styles.timer, timeLeft < 60 && styles.timerWarning]}>
+            ⏱️ {formatTime(timeLeft)}
+          </Text>
+        </View>
       </View>
 
       <ScrollView style={styles.content}>
@@ -117,7 +172,7 @@ const QuizScreen: React.FC<QuizScreenProps> = ({ navigation }) => {
           disabled={!isAnswered}
         >
           <Text style={styles.navButtonText}>
-            {currentIndex === questions.length - 1 ? 'Finish' : 'Next'}
+            {currentIndex === questions.length - 1 ? 'Submit' : 'Next'}
           </Text>
         </TouchableOpacity>
       </View>
@@ -127,9 +182,21 @@ const QuizScreen: React.FC<QuizScreenProps> = ({ navigation }) => {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f5f5f5' },
-  header: { flexDirection: 'row', justifyContent: 'space-between', padding: 20, backgroundColor: 'white', borderBottomWidth: 1, borderBottomColor: '#e0e0e0' },
+  centerContent: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  noQuestions: { fontSize: 18, fontWeight: 'bold', marginBottom: 10 },
+  header: { 
+    flexDirection: 'row', 
+    justifyContent: 'space-between', 
+    alignItems: 'center',
+    padding: 20, 
+    backgroundColor: 'white', 
+    borderBottomWidth: 1, 
+    borderBottomColor: '#e0e0e0' 
+  },
   questionCount: { fontSize: 16, color: '#666' },
-  score: { fontSize: 16, color: '#007AFF', fontWeight: '600' },
+  timerContainer: { flexDirection: 'row', alignItems: 'center' },
+  timer: { fontSize: 18, fontWeight: '600', color: '#007AFF' },
+  timerWarning: { color: 'red' },
   content: { flex: 1, padding: 20 },
   question: { fontSize: 20, fontWeight: '600', marginBottom: 20, color: '#333' },
   choicesContainer: { marginTop: 10 },
@@ -143,4 +210,4 @@ const styles = StyleSheet.create({
   navButtonText: { color: 'white', fontSize: 16, fontWeight: '600' },
 });
 
-export default QuizScreen;
+export default PreviewQuizScreen;
